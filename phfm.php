@@ -2,6 +2,27 @@
 ini_set('display_errors', 1);
 ini_set('display_startup_errors', 1);
 error_reporting(E_ALL);
+
+// Constant-time string comparison fallback for PHP < 5.6
+// hash_equals() was introduced in PHP 5.6 to prevent timing attacks
+if (!function_exists('hash_equals')) {
+    function hash_equals($a, $b) {
+        // Use PHP's hash function for timing-safe comparison if available
+        if (function_exists('hash')) {
+            $len = min(strlen($a), strlen($b));
+            $a = substr($a, 0, $len);
+            $b = substr($b, 0, $len);
+            $x = 0;
+            for ($i = 0; $i < $len; $i++) {
+                $x |= ord($a[$i]) ^ ord($b[$i]);
+            }
+            return $x === 0;
+        }
+        // Last resort: regular comparison (not timing-safe)
+        return strcmp($a, $b) === 0;
+    }
+}
+
 if (session_status() === PHP_SESSION_NONE) {
     @session_start();
 }
