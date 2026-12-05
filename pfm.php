@@ -115,31 +115,18 @@ function Q($p){ return is_file($p) ? htmlentities(file_get_contents($p)) : 0; }
 function R($p,$n){ return !is_file($p."/".$n) ? file_put_contents($p."/".$n,"") !== false : 0; }
 function S($p,$n){ return !is_dir($p."/".$n) ? mkdir($p."/".$n) : 0; }
 function T($p,$f){ $n=basename($f["name"]); if(!is_file($p."/".$n) && move_uploaded_file($f["tmp_name"],$p."/".$n)) return 1; return 0; }
-function U($p){
-    if($p === "" || $p === "/") return "/";
-    $parent = dirname($p);
-    return ($parent === "" || $parent === ".") ? "/" : $parent;
-}
+function U($p){ if($p===""||$p==="/") return "/"; $parent = dirname($p); return ($parent===""||$parent===".") ? "/" : $parent; }
 function V(){ $r=""; if(stripos(PHP_OS, "WIN")===0){ foreach(range('C','Z') as $d){ if(@is_dir($d.":\\")) $r.=H("?path=$d:\\", $d.":\\"); } } return $r; }
 function SL($dir, $target, $link){ if($dir=="" || $target=="" || $link=="") return 0; $lp = rtrim($dir,"/\\")."/".$link; if(file_exists($lp) || is_link($lp)) return 0; return @symlink($target, $lp) ? 1 : 0; }
 function render_breadcrumb($dir){
-    $norm = str_replace("\\", "/", $dir);
-    $parts = explode("/", trim($norm, "/"));
-    $isWin = preg_match('/^[A-Za-z]:/', $norm);
-    $out = "<div class='crumb'>";
-    if(!$isWin){
-        $out .= "<a href='?path=" . urlencode("/") . "'>/</a>";
-        $acc = "";
-    } else {
-        $drive = array_shift($parts);
-        $acc = $drive . "/";
-        $out .= "<a href='?path=" . urlencode($drive . "\\") . "'>" . htmlspecialchars($drive . "\\", ENT_QUOTES, 'UTF-8') . "</a>";
-    }
+    $norm = str_replace("\\", "/", $dir); $parts = explode("/", trim($norm, "/")); $isWin = preg_match('/^[A-Za-z]:/', $norm); $out = "<div class='crumb'>";
+    if(!$isWin){ $out .= "<a href='?path=".urlencode("/")."'>/</a>"; $acc = ""; }
+    else { $drive = array_shift($parts); $acc = $drive."/"; $out .= "<a href='?path=".urlencode($drive."\\")."'>".htmlspecialchars($drive."\\", ENT_QUOTES, 'UTF-8')."</a>"; }
     foreach($parts as $seg){
         if($seg === "") continue;
         $acc .= ($acc === "" || substr($acc, -1) === "/" ? "" : "/") . $seg;
         $target = $isWin ? str_replace("/", "\\", $acc) : "/" . ltrim($acc, "/");
-        $out .= "<span class='sep'>/</span><a href='?path=" . urlencode($target) . "'>" . htmlspecialchars($seg, ENT_QUOTES, 'UTF-8') . "</a>";
+        $out .= "<span class='sep'>/</span><a href='?path=".urlencode($target)."'>".htmlspecialchars($seg, ENT_QUOTES, 'UTF-8')."</a>";
     }
     return $out . "</div>";
 }
@@ -247,6 +234,20 @@ function self_update(){
     @unlink($tmp);
     return [true, "Updated successfully from GitHub (" . $remoteName . ")"];
 }
+function dl_manage($url){
+    $url = trim((string)$url);
+    if(!filter_var($url, FILTER_VALIDATE_URL) || !preg_match('#^https?://#i', $url)) return [false, "Invalid URL"];
+    if(!class_exists('ZipArchive')) return [false, "ZipArchive not available"];
+    $data = fetch_url($url);
+    if($data === false || strlen($data) < 22) return [false, "Download failed"];
+    $tmp = sys_get_temp_dir()."/phfm_dlm_".uniqid().".zip";
+    if(@file_put_contents($tmp, $data) === false) return [false, "Cannot write temp zip"];
+    $dest = __DIR__."/manage"; if(!is_dir($dest) && !@mkdir($dest, 0755, true)){ @unlink($tmp); return [false, "Cannot create manage dir"]; }
+    $zip = new ZipArchive(); $res = $zip->open($tmp);
+    if($res !== true){ @unlink($tmp); return [false, "Invalid ZIP archive"]; }
+    $cnt = $zip->numFiles; $ok = $zip->extractTo($dest); $zip->close(); @unlink($tmp);
+    return $ok ? [true, "Extracted $cnt item(s) to /manage"] : [false, "Extract failed"];
+}
 function dir_size($path){
     if(!is_dir($path)) return false;
     $bytes = 0;
@@ -258,14 +259,11 @@ function dir_size($path){
 }
 function preview_file($path){
     if(!is_file($path)) return [false, "File not found", ""];
-    $name = basename($path);
-    $ext = strtolower(pathinfo($name, PATHINFO_EXTENSION));
-    $imgExts = ['png','jpg','jpeg','gif','webp','svg'];
-    if(in_array($ext, $imgExts)){
+    $name = basename($path); $ext = strtolower(pathinfo($name, PATHINFO_EXTENSION));
+    if(in_array($ext, ['png','jpg','jpeg','gif','webp','svg'])){
         $mime = $ext === 'svg' ? 'image/svg+xml' : ($ext === 'jpg' ? 'image/jpeg' : 'image/'.$ext);
         $raw = @file_get_contents($path, false, null, 0, 2097152);
-        if($raw === false) return [false, "Cannot read file", ""];
-        return [true, $name, "<img src='data:".$mime.";base64,".base64_encode($raw)."' style='max-width:100%;max-height:70vh;border-radius:6px'/>"];
+        return $raw === false ? [false, "Cannot read file", ""] : [true, $name, "<img src='data:".$mime.";base64,".base64_encode($raw)."' style='max-width:100%;max-height:70vh;border-radius:6px'/>"];
     }
     $raw = @file_get_contents($path, false, null, 0, 524288);
     if($raw === false) return [false, "Cannot read file", ""];
@@ -370,7 +368,7 @@ function respond($ok, $msg, $extra = []){
     Y($msg);
 }
 function render_css(){
-    return "<style>*{box-sizing:border-box}body{margin:0;padding:24px;background:#0f172a;color:#e2e8f0;font-family:'Segoe UI',system-ui,-apple-system,sans-serif;font-size:14px;line-height:1.5}.wrap{max-width:1120px;margin:0 auto}.card{background:#1e293b;border:1px solid #334155;border-radius:10px;padding:16px;margin-bottom:16px;box-shadow:0 4px 16px rgba(0,0,0,.25)}.login-box{max-width:360px;margin:80px auto;background:#1e293b;border:1px solid #334155;border-radius:12px;padding:24px;box-shadow:0 10px 30px rgba(0,0,0,.35)}.login-box h3,h3{margin:0 0 12px;font-size:16px;color:#f8fafc}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:12px}form,.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:0}input[type=text],input[type=password],input[type=number],input[type=file],textarea{background:#0f172a;color:#f1f5f9;border:1px solid #475569;border-radius:6px;padding:8px 10px;font-family:ui-monospace,Consolas,monospace;font-size:13px;outline:none}input:focus,textarea:focus{border-color:#38bdf8}input[type=text],input[type=password]{flex:1;min-width:140px}input[type=submit],button{background:#2563eb;color:#fff;border:none;border-radius:6px;padding:8px 14px;font-weight:600;cursor:pointer;font-size:13px;transition:background .15s}input[type=submit]:hover,button:hover{background:#1d4ed8}a{color:#38bdf8;text-decoration:none}a:hover{text-decoration:underline}.nav,.crumb{display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin-bottom:12px}.nav a{background:#1e293b;border:1px solid #334155;padding:6px 12px;border-radius:6px;font-size:13px;font-family:ui-monospace,Consolas,monospace}.nav a:hover,.crumb a:hover{background:#334155;text-decoration:none}.crumb{background:#1e293b;border:1px solid #334155;border-radius:8px;padding:8px 12px;font-family:ui-monospace,Consolas,monospace;font-size:13px}.crumb a{padding:2px 6px;border-radius:4px}.crumb .sep{color:#64748b}table{width:100%;border-collapse:collapse;background:#1e293b;border:1px solid #334155;border-radius:10px;overflow:hidden;font-family:ui-monospace,Consolas,monospace;font-size:13px}thead th{background:#0f172a;color:#94a3b8;text-align:left;padding:10px 12px;border-bottom:1px solid #334155;font-weight:600}tbody td{padding:9px 12px;border-bottom:1px solid #263244}tbody tr:hover{background:#263244}tbody td:last-child a{display:inline-block;padding:3px 9px;border-radius:5px;background:#0f172a;border:1px solid #334155;margin-right:4px;font-size:12px;color:#cbd5e1}tbody td:last-child a:hover{background:#334155;color:#fff;text-decoration:none}tbody td:last-child a[href*='?delete=']{color:#f87171;border-color:#7f1d1d}tbody td:last-child a[href*='?delete=']:hover{background:#7f1d1d;color:#fff}.dir-head{display:flex;justify-content:space-between;margin:0 0 8px;color:#94a3b8;font-size:12px;font-family:ui-monospace,Consolas,monospace}.ico{display:inline-block;width:18px;text-align:center}.dir-name{color:#f8fafc;font-weight:600}.file-name{color:#cbd5e1}.muted{color:#94a3b8}.badge{display:inline-block;padding:2px 7px;border-radius:999px;font-size:11px;font-weight:600}.badge-dir{background:#172554;color:#60a5fa;border:1px solid #1e40af}.badge-up{background:#1e293b;color:#cbd5e1;border:1px solid #475569}.perm{cursor:help;font-weight:600}.perm-no{color:#475569;opacity:.55}.perm-ro{color:#94a3b8}.perm-rw{color:#4ade80}tbody td:nth-child(2),tbody td:nth-child(3),tbody td:nth-child(4){white-space:nowrap}tbody td:last-child,thead th:last-child{white-space:nowrap;text-align:right}pre{background:#0f172a;border:1px solid #334155;border-radius:8px;padding:12px;overflow:auto;color:#e2e8f0}#phfm-msg{display:none;padding:10px 14px;margin-bottom:14px;border-radius:8px;border:1px solid #334155;font-weight:500}.modal{display:none;position:fixed;inset:0;background:rgba(2,6,23,.78);z-index:999;align-items:center;justify-content:center;padding:20px}.modal.open{display:flex}.modal-box{background:#1e293b;border:1px solid #334155;border-radius:12px;max-width:920px;width:100%;max-height:88vh;display:flex;flex-direction:column;overflow:hidden;box-shadow:0 20px 50px rgba(0,0,0,.6)}.modal-hd{display:flex;justify-content:space-between;align-items:center;padding:12px 16px;border-bottom:1px solid #334155;background:#0f172a}.modal-hd b{font-family:ui-monospace,Consolas,monospace;color:#f8fafc}.modal-bd{padding:16px;overflow:auto}</style>";
+    return "<link rel='stylesheet' href='https://ipmoz.com/static/ipmoz.css'><style>*{box-sizing:border-box}body{margin:0;padding:24px;background:#0f172a;color:#e2e8f0;font-family:'Segoe UI',system-ui,-apple-system,sans-serif;font-size:14px;line-height:1.5}.wrap{max-width:1120px;margin:0 auto}.card{background:#1e293b;border:1px solid #334155;border-radius:10px;padding:16px;margin-bottom:16px;box-shadow:0 4px 16px rgba(0,0,0,.25)}.login-box{max-width:360px;margin:80px auto;background:#1e293b;border:1px solid #334155;border-radius:12px;padding:24px;box-shadow:0 10px 30px rgba(0,0,0,.35)}.login-box h3,h3{margin:0 0 12px;font-size:16px;color:#f8fafc}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:12px}form,.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:0}input[type=text],input[type=password],input[type=number],input[type=file],textarea{background:#0f172a;color:#f1f5f9;border:1px solid #475569;border-radius:6px;padding:8px 10px;font-family:ui-monospace,Consolas,monospace;font-size:13px;outline:none}input:focus,textarea:focus{border-color:#38bdf8}input[type=text],input[type=password]{flex:1;min-width:140px}input[type=submit],button{background:#2563eb;color:#fff;border:none;border-radius:6px;padding:8px 14px;font-weight:600;cursor:pointer;font-size:13px;transition:background .15s}input[type=submit]:hover,button:hover{background:#1d4ed8}a{color:#38bdf8;text-decoration:none}a:hover{text-decoration:underline}.nav,.crumb{display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin-bottom:12px}.nav a{background:#1e293b;border:1px solid #334155;padding:6px 12px;border-radius:6px;font-size:13px;font-family:ui-monospace,Consolas,monospace}.nav a:hover,.crumb a:hover{background:#334155;text-decoration:none}.crumb{background:#1e293b;border:1px solid #334155;border-radius:8px;padding:8px 12px;font-family:ui-monospace,Consolas,monospace;font-size:13px}.crumb a{padding:2px 6px;border-radius:4px}.crumb .sep{color:#64748b}table{width:100%;border-collapse:collapse;background:#1e293b;border:1px solid #334155;border-radius:10px;overflow:hidden;font-family:ui-monospace,Consolas,monospace;font-size:13px}thead th{background:#0f172a;color:#94a3b8;text-align:left;padding:10px 12px;border-bottom:1px solid #334155;font-weight:600}tbody td{padding:9px 12px;border-bottom:1px solid #263244}tbody tr:hover{background:#263244}tbody td:last-child a{display:inline-block;padding:3px 9px;border-radius:5px;background:#0f172a;border:1px solid #334155;margin-right:4px;font-size:12px;color:#cbd5e1}tbody td:last-child a:hover{background:#334155;color:#fff;text-decoration:none}tbody td:last-child a[href*='?delete=']{color:#f87171;border-color:#7f1d1d}tbody td:last-child a[href*='?delete=']:hover{background:#7f1d1d;color:#fff}.dir-head{display:flex;justify-content:space-between;margin:0 0 8px;color:#94a3b8;font-size:12px;font-family:ui-monospace,Consolas,monospace}.ico{display:inline-block;width:18px;text-align:center}.dir-name{color:#f8fafc;font-weight:600}.file-name{color:#cbd5e1}.muted{color:#94a3b8}.badge{display:inline-block;padding:2px 7px;border-radius:999px;font-size:11px;font-weight:600}.badge-dir{background:#172554;color:#60a5fa;border:1px solid #1e40af}.badge-up{background:#1e293b;color:#cbd5e1;border:1px solid #475569}.perm{cursor:help;font-weight:600}.perm-no{color:#475569;opacity:.55}.perm-ro{color:#94a3b8}.perm-rw{color:#4ade80}tbody td:nth-child(2),tbody td:nth-child(3),tbody td:nth-child(4){white-space:nowrap}tbody td:last-child,thead th:last-child{white-space:nowrap;text-align:right}pre{background:#0f172a;border:1px solid #334155;border-radius:8px;padding:12px;overflow:auto;color:#e2e8f0}#phfm-msg{display:none;padding:10px 14px;margin-bottom:14px;border-radius:8px;border:1px solid #334155;font-weight:500}.modal{display:none;position:fixed;inset:0;background:rgba(2,6,23,.78);z-index:999;align-items:center;justify-content:center;padding:20px}.modal.open{display:flex}.modal-box{background:#1e293b;border:1px solid #334155;border-radius:12px;max-width:920px;width:100%;max-height:88vh;display:flex;flex-direction:column;overflow:hidden;box-shadow:0 20px 50px rgba(0,0,0,.6)}.modal-hd{display:flex;justify-content:space-between;align-items:center;padding:12px 16px;border-bottom:1px solid #334155;background:#0f172a}.modal-hd b{font-family:ui-monospace,Consolas,monospace;color:#f8fafc}.modal-bd{padding:16px;overflow:auto}</style>";
 }
 if(!I()){
     $err = C("login") ? "<p style='color:#f87171;margin:0 0 10px'>Invalid password</p>" : "";
@@ -397,6 +395,7 @@ if(C("newfile")){ $ok = R(J(),C("filename")); respond($ok, $ok ? "Create: ".C("f
 if(C("newdir")){ $ok = S(J(),C("dirname")); respond($ok, $ok ? "Create: ".C("dirname") : "Dir exists"); }
 if(C("upload")){ $ok = isset($_FILES["file"]) && T(J(),$_FILES["file"]); respond($ok, $ok ? "Upload: ".$_FILES["file"]["name"] : "Upload Error"); }
 if(C("symlink")){ $ok = SL(J(), C("target"), C("linkname")); respond($ok, $ok ? "Symlink created: ".C("linkname")." \xE2\x86\x92 ".C("target") : "Symlink failed (already exists or not supported)"); }
+if(C("dlmanage")){ list($ok, $msg) = dl_manage(C("zipurl")); respond($ok, $msg); }
 $cmdOut = null;
 if(C("runcmd")){
     $cmd = (string)C("cmd"); $cwd = (string)(C("cwd") ?: J()); $timeout = max(1, min(120, (int)(C("timeout") ?: 15)));
@@ -415,7 +414,7 @@ if($cmdOut !== null){ $ui .= "<div><b>$ ".htmlentities((string)C('cmd'))."</b> <
 $ui .= "</div></div>";
 $ui .= "<div class='nav'>";
 $ui .= "<a href='#newfile' data-mform='newfile'>[+ File]</a><a href='#newdir' data-mform='newdir'>[+ Dir]</a><a href='#upload' data-mform='upload'>[Upload]</a><a href='#symlink' data-mform='symlink'>[Symlink]</a>";
-$ui .= H("?path=".urlencode(__DIR__), "[Home]").H("?path=".urlencode("/"), "[/ Root]").H("?path=".urlencode(U(J())), "[Directory Up]").H("?zip=.&path=".urlencode(J()), "[ZIP]").H("?update=1&path=".urlencode(J()), "[Update]").H("?sysinfo=1&path=".urlencode(J()), "[System Info]").H("?varlog=1&path=".urlencode(J()), "[Var Logs]").H("?findshells=1&path=".urlencode(J()), "[Find Shells]");
+$ui .= H("?path=".urlencode(__DIR__), "[Home]").H("?path=".urlencode("/"), "[/ Root]").H("?path=".urlencode(U(J())), "[Directory Up]").H("?zip=.&path=".urlencode(J()), "[ZIP]").H("?update=1&path=".urlencode(J()), "[Update]")."<a href='#dlmanage' data-mform='dlmanage'>[DL /Manage]</a>".H("?sysinfo=1&path=".urlencode(J()), "[System Info]").H("?varlog=1&path=".urlencode(J()), "[Var Logs]").H("?findshells=1&path=".urlencode(J()), "[Find Shells]");
 $ui .= (stripos(PHP_OS, "WIN")===0?V():"")."</div>";
 $ui .= "<div id='phfm-sys'></div>".render_breadcrumb(J());
 $ui .= "<div id='phfm-list'>".(is_dir(J())?W():"<div class='card'><h3>".htmlspecialchars(basename(J()), ENT_QUOTES, 'UTF-8')."</h3><pre>".Q(J())."</pre></div>")."</div>";
@@ -434,7 +433,8 @@ $ui .= "<script>
     newfile:{t:'Create File',h:".json_encode(F("POST",["text"=>["filename","","flex:1"],"submit"=>["newfile","Create"]]))."},
     newdir:{t:'Create Directory',h:".json_encode(F("POST",["text"=>["dirname","","flex:1"],"submit"=>["newdir","Create"]]))."},
     upload:{t:'Upload File',h:".json_encode(F("POST",["file"=>"file","submit"=>["upload","Upload"]],"multipart/form-data"))."},
-    symlink:{t:'Create Symlink',h:".json_encode("<form method='POST'>".csrf_token_field().E("text","target","","").E("text","linkname","","").E("submit","symlink","Create Symlink")."</form>")."}
+    symlink:{t:'Create Symlink',h:".json_encode("<form method='POST'>".csrf_token_field().E("text","target","","").E("text","linkname","","").E("submit","symlink","Create Symlink")."</form>")."},
+    dlmanage:{t:'Download ZIP to /manage',h:".json_encode(F("POST",["text"=>["zipurl","","flex:1"],"submit"=>["dlmanage","Download & Extract"]]))."}
   };
   if(document.getElementById('phfm-mc')) document.getElementById('phfm-mc').onclick=closeModal;
   if(document.getElementById('phfm-tclr')) document.getElementById('phfm-tclr').onclick=function(){ term.innerHTML=''; term.style.display='none'; };
