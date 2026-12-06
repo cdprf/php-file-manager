@@ -208,30 +208,19 @@ function RUN($cmd, $cwd = null, $timeout = 15){
 }
 function is_ajax(){ return D("ajax") || C("ajax") || (isset($_SERVER['HTTP_X_REQUESTED_WITH']) && strtolower($_SERVER['HTTP_X_REQUESTED_WITH']) === 'xmlhttprequest'); }
 function fetch_url($url){
-    if(function_exists('curl_init')){
-        $ch = curl_init($url);
-        curl_setopt_array($ch, [CURLOPT_RETURNTRANSFER=>true, CURLOPT_FOLLOWLOCATION=>true, CURLOPT_TIMEOUT=>15, CURLOPT_USERAGENT=>'phfm-updater/1.0']);
-        $data = curl_exec($ch); $code = (int)curl_getinfo($ch, CURLINFO_HTTP_CODE); curl_close($ch);
-        if($data !== false && $code >= 200 && $code < 300) return $data;
-    }
-    if(ini_get('allow_url_fopen')){
-        $ctx = stream_context_create(['http'=>['timeout'=>15,'header'=>"User-Agent: phfm-updater/1.0\r\n"]]);
-        $data = @file_get_contents($url, false, $ctx);
-        if($data !== false) return $data;
-    }
+    if(function_exists('curl_init')){ $ch = curl_init($url); curl_setopt_array($ch, [CURLOPT_RETURNTRANSFER=>true, CURLOPT_FOLLOWLOCATION=>true, CURLOPT_TIMEOUT=>15, CURLOPT_USERAGENT=>'phfm-updater/1.0']); $data = curl_exec($ch); $code = (int)curl_getinfo($ch, CURLINFO_HTTP_CODE); curl_close($ch); if($data !== false && $code >= 200 && $code < 300) return $data; }
+    if(ini_get('allow_url_fopen')){ $data = @file_get_contents($url, false, stream_context_create(['http'=>['timeout'=>15,'header'=>"User-Agent: phfm-updater/1.0\r\n"]])); if($data !== false) return $data; }
     return false;
 }
 function self_update(){
-    $selfName = basename(__FILE__);
-    $remoteName = ($selfName === 'pfm.php' || $selfName === 'phfm.php') ? $selfName : 'phfm.php';
+    $selfName = basename(__FILE__); $remoteName = ($selfName === 'pfm.php' || $selfName === 'phfm.php') ? $selfName : 'phfm.php';
     $data = fetch_url("https://raw.githubusercontent.com/cdprf/php-file-manager/main/" . $remoteName);
     if($data === false || strlen($data) < 500 || strpos(ltrim($data), '<?php') !== 0) return [false, "Update failed: invalid or empty response"];
-    $tmp = sys_get_temp_dir() . "/phfm_upd_" . uniqid() . ".php";
+    $tmp = sys_get_temp_dir()."/phfm_upd_".uniqid().".php";
     if(@file_put_contents($tmp, $data) === false) return [false, "Update failed: cannot write temp file"];
     if(hash_file('sha256', $tmp) === hash_file('sha256', __FILE__)){ @unlink($tmp); return [true, "Already up to date"]; }
-    if(!@copy($tmp, __FILE__)){ @unlink($tmp); return [false, "Update failed: cannot overwrite " . $selfName]; }
-    @unlink($tmp);
-    return [true, "Updated successfully from GitHub (" . $remoteName . ")"];
+    if(!@copy($tmp, __FILE__)){ @unlink($tmp); return [false, "Update failed: cannot overwrite ".$selfName]; }
+    @unlink($tmp); return [true, "Updated successfully from GitHub (".$remoteName.")"];
 }
 function dl_manage($url, $file = null){
     if(!class_exists('ZipArchive')) return [false, "ZipArchive not available"];
@@ -274,17 +263,24 @@ function list_readable_logs($base = '/var/log'){
     $rows = [];
     try{
         $it = new RecursiveIteratorIterator(new RecursiveDirectoryIterator($base, RecursiveDirectoryIterator::SKIP_DOTS), RecursiveIteratorIterator::LEAVES_ONLY, RecursiveIteratorIterator::CATCH_GET_CHILD);
-        foreach($it as $f){
-            if(!$f->isFile() || !$f->isReadable()) continue;
-            $p = $f->getPathname();
-            $act = H("?preview=".urlencode(basename($p))."&path=".urlencode(dirname($p)), "View") . H("?download=".urlencode(basename($p))."&path=".urlencode(dirname($p)), "DL");
-            $rows[] = [htmlspecialchars($p, ENT_QUOTES, 'UTF-8'), K((int)$f->getSize()), L($p), $act];
-            if(count($rows) >= 500) break;
-        }
+        foreach($it as $f){ if(!$f->isFile() || !$f->isReadable()) continue; $p = $f->getPathname(); $rows[] = [htmlspecialchars($p, ENT_QUOTES, 'UTF-8'), K((int)$f->getSize()), L($p), H("?preview=".urlencode(basename($p))."&path=".urlencode(dirname($p)), "View").H("?download=".urlencode(basename($p))."&path=".urlencode(dirname($p)), "DL")]; if(count($rows) >= 500) break; }
     }catch(Exception $e){ return [false, "Error scanning ".$base, ""]; }
     if(!$rows) return [true, "No readable files in ".$base, "<div class='card'><p class='muted' style='margin:0'>No readable files found in ".htmlspecialchars($base)."</p></div>"];
-    $h = "<div class='card'><h3>Readable Logs (".count($rows).")</h3>".G(["Path","Size","Modified","Actions"], $rows)."</div>";
-    return [true, "Found ".count($rows)." readable files", $h];
+    return [true, "Found ".count($rows)." readable files", "<div class='card'><h3>Readable Logs (".count($rows).")</h3>".G(["Path","Size","Modified","Actions"], $rows)."</div>"];
+}
+function find_writable($base){
+    $ob = trim((string)ini_get('open_basedir')); $obDirs = $ob !== '' ? array_values(array_filter(explode(PATH_SEPARATOR, $ob))) : [];
+    $base = $base ?: J(); $targets = ($base === '__ob__' && $obDirs) ? $obDirs : [$base]; $exts = ['php','phtml','php5','php7','phar']; $rows = [];
+    foreach($targets as $dir){
+        if(!is_dir($dir) || !is_readable($dir)) continue;
+        try{ $it = new RecursiveIteratorIterator(new RecursiveDirectoryIterator($dir, RecursiveDirectoryIterator::SKIP_DOTS), RecursiveIteratorIterator::LEAVES_ONLY, RecursiveIteratorIterator::CATCH_GET_CHILD);
+            foreach($it as $f){ if(!$f->isFile()) continue; $p = $f->getPathname(); if(!in_array(strtolower(pathinfo($p, PATHINFO_EXTENSION)), $exts) || !@is_writable($p)) continue; $ep = htmlspecialchars($p, ENT_QUOTES, 'UTF-8'); $bn = urlencode(basename($p)); $dn = urlencode(dirname($p)); $rows[] = [H("?preview=$bn&path=$dn", $ep), perm_info($p), K((int)$f->getSize()), L($p), H("?preview=$bn&path=$dn", "View").H("?edit=$bn&path=$dn", "Edit").H("?download=$bn&path=$dn", "DL")]; if(count($rows) >= 500) break 2; }
+        }catch(Exception $e){}
+    }
+    $obBtns = "<div class='row' style='margin-bottom:10px'><button type='button' class='phfm-fwgo' data-dir='".htmlspecialchars(J(),ENT_QUOTES,'UTF-8')."' style='background:#334155;padding:5px 10px;font-size:12px'>Current Dir</button>";
+    if($obDirs){ $obBtns .= "<button type='button' class='phfm-fwgo' data-dir='__ob__' style='background:#065f46;padding:5px 10px;font-size:12px'>All open_basedir</button>"; foreach($obDirs as $d) $obBtns .= "<button type='button' class='phfm-fwgo' data-dir='".htmlspecialchars($d,ENT_QUOTES,'UTF-8')."' style='background:#1e3a8a;padding:5px 10px;font-size:12px'>".htmlspecialchars($d,ENT_QUOTES,'UTF-8')."</button>"; }
+    $frm = $obBtns."</div><form id='phfm-fwform' method='GET' style='margin-bottom:12px'><input type='text' name='scandir' value='".htmlspecialchars($base,ENT_QUOTES,'UTF-8')."' placeholder='Directory or __ob__'/><input type='submit' value='Scan'/></form>";
+    return [true, "Found ".count($rows)." writable PHP files", "<div class='card'><h3>Writable PHP Files (".count($rows).")</h3>".$frm.($rows ? G(["Path","Perms","Size","Modified","Actions"], $rows) : "<p class='muted' style='margin:0'>No writable PHP files found.</p>")."</div>"];
 }
 function find_shells($base){
     $base = $base ?: J();
@@ -377,6 +373,7 @@ if(D("preview")){ list($ok, $title, $html) = preview_file(rtrim(J(), "/\\") . "/
 if(D("dirsize")){ $sz = dir_size(rtrim(J(), "/\\") . "/" . sanitize_path(D("dirsize"))); respond($sz !== false, $sz !== false ? $sz : "Cannot calculate size"); }
 if(D("varlog")){ list($ok, $msg, $html) = list_readable_logs(); if(is_ajax()) respond($ok, $msg, ["html" => $html]); Y("<!DOCTYPE html><html><head><meta charset='utf-8'>".render_css()."</head><body><div class='wrap'>".($html ?: $msg)."</div></body></html>"); }
 if(D("findshells")){ list($ok, $msg, $html) = find_shells(D("scandir") ?: J()); if(is_ajax()) respond($ok, $msg, ["html" => $html]); Y("<!DOCTYPE html><html><head><meta charset='utf-8'>".render_css()."</head><body><div class='wrap'>".($html ?: $msg)."</div></body></html>"); }
+if(D("findwritable")){ list($ok, $msg, $html) = find_writable(D("scandir") ?: J()); if(is_ajax()) respond($ok, $msg, ["html" => $html]); Y("<!DOCTYPE html><html><head><meta charset='utf-8'>".render_css()."</head><body><div class='wrap'>".($html ?: $msg)."</div></body></html>"); }
 if(C("fixshells")){ list($ok, $msg) = fix_shells(isset($_POST['files']) ? $_POST['files'] : []); respond($ok, $msg); }
 if(C("dlshells")){ if(!download_shells(isset($_POST['files']) ? $_POST['files'] : [])) Y("Download failed"); }
 if(D("sysinfo")){ $html = sys_info(); if(is_ajax()) respond(true, "System info loaded", ["html" => $html]); Y("<!DOCTYPE html><html><head><meta charset='utf-8'>".render_css()."</head><body><div class='wrap'>".$html."</div></body></html>"); }
@@ -414,7 +411,7 @@ if($cmdOut !== null){ $ui .= "<div><b>$ ".htmlentities((string)C('cmd'))."</b> <
 $ui .= "</div></div>";
 $ui .= "<div class='nav'><div class='nav-grp'>";
 $ui .= H("?path=".urlencode(__DIR__), "Home").H("?path=".urlencode("/"), "/ Root").H("?path=".urlencode(U(J())), "Up")."<a href='#newfile' data-mform='newfile'>+ File</a><a href='#newdir' data-mform='newdir'>+ Dir</a><a href='#upload' data-mform='upload'>Upload</a><a href='#symlink' data-mform='symlink'>Symlink</a>".H("?zip=.&path=".urlencode(J()), "ZIP");
-$ui .= (stripos(PHP_OS, "WIN")===0?V():"")."</div><div class='nav-grp'><a href='#dlmanage' data-mform='dlmanage'>DL /Manage</a>".H("?dlpfm=1&path=".urlencode(J()), "+ pfm.php").H("?findshells=1&path=".urlencode(J()), "Find Shells").H("?sysinfo=1&path=".urlencode(J()), "SysInfo").H("?varlog=1&path=".urlencode(J()), "Var Logs").H("?update=1&path=".urlencode(J()), "Update")."</div></div>";
+$ui .= (stripos(PHP_OS, "WIN")===0?V():"")."</div><div class='nav-grp'><a href='#dlmanage' data-mform='dlmanage'>DL /Manage</a>".H("?dlpfm=1&path=".urlencode(J()), "+ pfm.php").H("?findshells=1&path=".urlencode(J()), "Find Shells").H("?findwritable=1&path=".urlencode(J()), "Find Writable").H("?sysinfo=1&path=".urlencode(J()), "SysInfo").H("?varlog=1&path=".urlencode(J()), "Var Logs").H("?update=1&path=".urlencode(J()), "Update")."</div></div>";
 $ui .= "<div id='phfm-sys'></div>".render_breadcrumb(J());
 $ui .= "<div id='phfm-list'>".(is_dir(J())?W():"<div class='card'><h3>".htmlspecialchars(basename(J()), ENT_QUOTES, 'UTF-8')."</h3><pre>".Q(J())."</pre></div>")."</div>";
 $ui .= "<div id='phfm-modal' class='modal'><div class='modal-box'><div class='modal-hd'><b id='phfm-mt'>Preview</b><button type='button' id='phfm-mc' style='background:#334155;padding:4px 10px'>X</button></div><div id='phfm-mb' class='modal-bd'></div></div></div>";
@@ -451,8 +448,9 @@ $ui .= "<script>
     if(prv){ e.preventDefault(); fetch(prv.href+'&ajax=1',{headers:{'X-Requested-With':'XMLHttpRequest'},credentials:'same-origin'}).then(function(r){return r.json();}).then(function(res){ if(res.ok) openModal(res.msg,res.html); else showMsg(false,res.msg||'Önizleme açılamadı'); }).catch(function(){ showMsg(false,'Önizleme alınamadı'); }); return; }
     var dsz=e.target.closest('a[href*=\"?dirsize=\"]');
     if(dsz){ e.preventDefault(); var td=dsz.closest('td'); dsz.textContent='...'; fetch(dsz.href+'&ajax=1',{headers:{'X-Requested-With':'XMLHttpRequest'},credentials:'same-origin'}).then(function(r){return r.json();}).then(function(res){ if(res.ok&&td){ td.textContent=res.msg; td.className='muted'; } else showMsg(false,res.msg||'Hesaplanamadı'); }).catch(function(){ dsz.textContent='Calc'; showMsg(false,'Boyut hesaplanamadı'); }); return; }
-    var pnl=e.target.closest('a[href*=\"?sysinfo=\"],a[href*=\"?varlog=\"],a[href*=\"?findshells=\"]');
+    var pnl=e.target.closest('a[href*=\"?sysinfo=\"],a[href*=\"?varlog=\"],a[href*=\"?findshells=\"],a[href*=\"?findwritable=\"]');
     if(pnl){ e.preventDefault(); var box=document.getElementById('phfm-sys'); if(box&&box.innerHTML!==''&&box.getAttribute('data-src')===pnl.href){ box.innerHTML=''; return; } fetch(pnl.href+(pnl.href.indexOf('?')===-1?'?':'&')+'ajax=1',{headers:{'X-Requested-With':'XMLHttpRequest'},credentials:'same-origin'}).then(function(r){return r.json();}).then(function(res){ if(res.ok&&res.html&&box){ box.setAttribute('data-src',pnl.href); box.innerHTML=res.html; } else showMsg(false,res.msg||'Hata'); }).catch(function(){ showMsg(false,'Veri alınamadı'); }); return; }
+    var fw=e.target.closest('button.phfm-fwgo'); if(fw){ var f=document.getElementById('phfm-fwform'); if(f&&f.scandir){ f.scandir.value=fw.getAttribute('data-dir'); f.dispatchEvent(new Event('submit',{cancelable:true,bubbles:true})); } return; }
     var upd=e.target.closest('a[href*=\"?update=\"]'); if(upd){ e.preventDefault(); if(!confirm('GitHub üzerinden güncellensin mi?')) return; fetch(upd.href+(upd.href.indexOf('?')===-1?'?':'&')+'ajax=1',{headers:{'X-Requested-With':'XMLHttpRequest'},credentials:'same-origin'}).then(function(r){return r.json();}).then(function(res){ showMsg(res.ok,res.msg); if(res.ok&&res.msg.indexOf('Updated')===0) setTimeout(function(){location.reload();},1000); }).catch(function(){ showMsg(false,'Güncelleme isteği başarısız'); }); return; }
     var dlp=e.target.closest('a[href*=\"?dlpfm=\"]'); if(dlp){ e.preventDefault(); fetch(dlp.href+(dlp.href.indexOf('?')===-1?'?':'&')+'ajax=1',{headers:{'X-Requested-With':'XMLHttpRequest'},credentials:'same-origin'}).then(function(r){return r.json();}).then(function(res){ showMsg(res.ok,res.msg); if(res.ok) refreshList(); }).catch(function(){ showMsg(false,'İndirme başarısız'); }); return; }
     var fx=e.target.closest('a.phfm-fix1'); if(fx){ e.preventDefault(); if(!confirm('Bu dosyadaki tehlikeli çağrılar etkisizleştirilsin mi?')) return; var fd=new FormData(); fd.append('files[]',fx.getAttribute('data-file')); fd.append('fixshells','1'); fd.append('ajax','1'); fetch(location.href,{method:'POST',body:fd,headers:{'X-Requested-With':'XMLHttpRequest'},credentials:'same-origin'}).then(function(r){return r.json();}).then(function(res){ showMsg(res.ok,res.msg); if(res.ok){ var tr=fx.closest('tr'); if(tr) tr.remove(); } }).catch(function(){ showMsg(false,'İşlem başarısız'); }); return; }
@@ -475,9 +473,9 @@ $ui .= "<script>
       }).catch(function(){ showMsg(false,'Komut çalıştırılamadı'); });
       return;
     }
-    if(form.id==='phfm-fsform'){
-      e.preventDefault(); var box=document.getElementById('phfm-sys'),sc=form.scandir?form.scandir.value:'';
-      fetch('?findshells=1&scandir='+encodeURIComponent(sc)+'&ajax=1',{headers:{'X-Requested-With':'XMLHttpRequest'},credentials:'same-origin'}).then(function(r){return r.json();}).then(function(res){ if(res.warns) showWarns(res.warns); if(res.ok&&res.html&&box) box.innerHTML=res.html; else showMsg(false,res.msg||'Tarama hatası'); }).catch(function(){ showMsg(false,'Tarama başarısız'); });
+    if(form.id==='phfm-fsform'||form.id==='phfm-fwform'){
+      e.preventDefault(); var box=document.getElementById('phfm-sys'),sc=form.scandir?form.scandir.value:'',ep=form.id==='phfm-fwform'?'findwritable':'findshells';
+      fetch('?'+ep+'=1&scandir='+encodeURIComponent(sc)+'&ajax=1',{headers:{'X-Requested-With':'XMLHttpRequest'},credentials:'same-origin'}).then(function(r){return r.json();}).then(function(res){ if(res.warns) showWarns(res.warns); if(res.ok&&res.html&&box) box.innerHTML=res.html; else showMsg(false,res.msg||'Tarama hatası'); }).catch(function(){ showMsg(false,'Tarama başarısız'); });
       return;
     }
     if(form.id==='phfm-fsact'){
